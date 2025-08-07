@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+// Vi använder fetch direkt mot Gemini‑API:t för att möjliggöra
+// användning av verktyget för Google Search (djup research). Vi
+// importerar därför inte längre GoogleGenerativeAI från
+// @google/generative-ai.
 import { initFirestore } from '@/lib/firebaseAdmin';
 
 /**
@@ -34,7 +37,9 @@ export async function POST(request: Request) {
       );
     }
 
-    // Skapa en instans av klienten. API‑nyckeln måste finnas.
+    // Hämta API‑nyckeln från miljövariabel. Den behövs för att anropa
+    // Google Generative Language API direkt via HTTP. Om nyckeln saknas
+    // returnerar vi 500.
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
@@ -42,10 +47,6 @@ export async function POST(request: Request) {
         { status: 500 },
       );
     }
-
-    const genAI = new GoogleGenerativeAI(apiKey);
-    // Välj en modell. 1.5‑flash är snabb och kostnadseffektiv för denna typ av uppgift.
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
 
     // Formatera prompten. Detta bygger på strukturen i din MVP med
     // introduktion, huvudavsnitt, sammanfattning och källor. Parametrar
@@ -91,9 +92,43 @@ export async function POST(request: Request) {
 
     const prompt = promptParts.join('\n');
 
-    // Generera texten.
-    const result = await model.generateContent(prompt);
-    const responseText = result.response.text();
+    // Anropa Gemini API direkt via HTTP med verktyget google_search för
+    // djup research. Vi använder modellen 1.5‑flash, som är samma som
+    // tidigare, men tack vare verktyget kan modellen hämta aktuell
+    // information från webben när det behövs. Dokumentation:
+    // https://ai.google.dev/gemini-api/docs/google-search
+    const endpoint =
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent';
+    const apiResponse = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [{ text: prompt }],
+          },
+        ],
+        // Aktivera Google Search‑verktyget utan konfiguration. Modellen
+        // avgör själv när den behöver söka.
+        tools: [
+          {
+            google_search: {},
+          },
+        ],
+      }),
+    });
+    if (!apiResponse.ok) {
+      const errorData = await apiResponse.json().catch(() => ({}));
+      const errorMessage = errorData?.error?.message || 'Fel vid anrop till AI‑tjänst.';
+      return NextResponse.json({ error: errorMessage }, { status: 500 });
+    }
+    const data = await apiResponse.json();
+    // Extrahera svaret. Strukturen är candidates[0].content.parts[0].text.
+    const responseText: string =
+      data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
 
     // Försök spara rapporten i Firestore om databas finns initierad.
     const db = initFirestore();
