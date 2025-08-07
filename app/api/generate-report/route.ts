@@ -111,11 +111,18 @@ export async function POST(request: Request) {
             parts: [{ text: prompt }],
           },
         ],
-        // Aktivera Google Search‑verktyget utan konfiguration. Modellen
-        // avgör själv när den behöver söka.
+        // För Gemini 1.5 använder vi det äldre verktyget
+        // google_search_retrieval i dynamiskt läge. Detta gör att modellen
+        // endast söker när den tror det behövs och undviker extra API‑krav
+        // om Google Search‑verktyget inte är aktiverat i projektet.
         tools: [
           {
-            google_search: {},
+            google_search_retrieval: {
+              dynamic_retrieval_config: {
+                mode: 'MODE_DYNAMIC',
+                dynamic_threshold: 0.7,
+              },
+            },
           },
         ],
       }),
